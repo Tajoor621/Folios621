@@ -1,0 +1,38 @@
+{
+  "url": "http://127.0.0.1:8081/",
+  "viewports": {
+    "desktop": {
+      "width": 1280,
+      "height": 800,
+      "status": 200,
+      "title": "Folio",
+      "hasCanvas": false,
+      "bodyTextLen": 780,
+      "bodyTextHash": "5de5bd45284cedd79c4335606e856748fa70eba169b015b35e776801d56f1ec4",
+      "bodyTextPrefix": "PRIVATE LEDGER Read this first. Folio keeps a ledger in this bro",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built.png"
+    },
+    "mobile": {
+      "width": 390,
+      "height": 844,
+      "status": 200,
+      "title": "Folio",
+      "hasCanvas": false,
+      "bodyTextLen": 780,
+      "bodyTextHash": "5de5bd45284cedd79c4335606e856748fa70eba169b015b35e776801d56f1ec4",
+      "bodyTextPrefix": "PRIVATE LEDGER Read this first. Folio keeps a ledger in this bro",
+      "horizontalOverflow": false,
+      "consoleErrors": [],
+      "pageErrors": [],
+      "screenshot": "/workspace/screenshots/app-builder-built-mobile.png"
+    }
+  },
+  "brandWarnings": [],
+  "authWarnings": [],
+  "verdictFile": "/workspace/screenshots/app-builder-built.json",
+  "divergesFromBaseline": false,
+  "baselineReasons": []
+}

@@ -1,0 +1,126 @@
+Here is the complete Master Prompt in English. It is written to be pasted directly into your Codex agent as the architectural specification.
+
+---
+
+Master Prompt: Personal WhatsApp Monitoring Tool (Cross-Platform Architecture)
+
+Project nature: Personal use, non-distributed, non-commercial. The user explicitly understands and accepts that using an unofficial WhatsApp client may result in account restriction or ban. This project is not released to the public and does not integrate advertising or data monetization.
+
+Goal: Build a personal tool that runs on (or works alongside) iOS and Android and delivers three capabilities:
+
+1. Capture and recover WhatsApp messages deleted by the sender (text and media metadata).
+2. View and download contacts' Status updates without generating a "seen" record in the other party's viewer list.
+3. Save one-time (View-Once) media to local storage before it is marked as viewed and disappears.
+
+Core architectural constraints (mandatory):
+
+· Dual-platform strategy: The UI and local notification listening must be implemented natively on Android. iOS cannot listen to other apps' notifications in user space, so the iOS side must not treat "notification listening" as a data source for message recovery. iOS functionality should depend on a shared protocol-layer daemon (see below) that communicates with the mobile client over the local network or a secure tunnel.
+· The protocol layer is the single source of truth: The most reliable data for all three capabilities (message deletion events, the mediaKey of View-Once media, Status media references) comes from the WhatsApp multi-device protocol layer, not from notification-bar text. Parsing notification text is forbidden as the primary recovery method — it may only serve as a supplementary signal on Android.
+· Account risk must be made explicit: Unofficial clients violate WhatsApp's Terms of Service, and Meta actively detects such connections. The architecture must include an independent Risk & Rate-Limit layer that enforces hard rate limits and audit logging on any outbound action (media retry requests, history sync requests).
+
+---
+
+1. Technology Stack (reference for the Codex agent)
+
+Layer Recommended option Rationale
+Protocol-layer daemon Go + whatsmeow or Node.js + Baileys whatsmeow is a reverse-engineered library still maintained in 2026, supporting multi-device sessions, media decryption, and View-Once envelope unpacking; the Baileys ecosystem has mature View-Once handling examples
+Mobile UI Flutter Single codebase covering iOS/Android; notification-listening plugins are mature on Android; the iOS side only handles UI and daemon communication
+Android notification listening NotificationListenerService (native Kotlin plugin) Captures deletion events by detecting notification ID removal plus "this message was deleted" text patterns
+Local transport Unix socket (same device) or Tailscale/WireGuard tunnel (cross-device) The daemon typically runs on an always-on device (desktop/Raspberry Pi); the mobile client accesses it over an encrypted tunnel
+Persistence SQLite (per-account session file + message archive database) Session keys and message history are stored separately for auditing and cleanup
+
+---
+
+2. System Architecture (layer by layer)
+
+Layer 0 — Session & Authentication
+
+· The daemon links as a "linked device" of WhatsApp via QR code or pairing code.
+· Session files (creds.json / .session) are treated as the highest-sensitivity asset: encrypted at rest, and never written in full to logs.
+· Single-instance lock: only one daemon may hold a session for a given account at a time, to avoid conflicts that cause protocol errors.
+
+Layer 1 — Protocol Event Bus
+
+· Listen for messages.upsert, message.revoked (deletion), messages.update, and related events.
+· Deletion events arrive at the protocol layer with type: 'revoked', carrying the deleted message's ID and chat JID. The daemon must have already persisted the original message to the archive database before the revoke arrives; otherwise recovery is impossible.
+· Key constraint: The daemon must run continuously while the user uses WhatsApp normally. If a deletion occurs while the daemon is offline, that message is permanently lost.
+
+Layer 2 — View-Once Media Interception
+
+· View-Once media is a ImageMessage/VideoMessage wrapped inside a ViewOnceMessage envelope at the protocol level. Before the envelope is opened, mediaKey and directPath are empty and the media cannot be downloaded.
+· When a View-Once message arrives, the daemon should immediately unpack the envelope, obtain the mediaKey, call downloadMedia() to pull the encrypted bytes locally, and only then allow the normal "viewed" acknowledgment flow to proceed (or at minimum complete the download before the read receipt is sent).
+· If the CDN returns 404/410 (media already purged), requestMediaRetry may be triggered to ask the sender's phone to re-upload. This action must be governed by the Rate-Limit layer.
+
+Layer 3 — Stealth Status Access
+
+· Status updates are broadcast messages from a specific JID at the protocol level. The daemon can subscribe to / fetch status media references without sending a read receipt.
+· When the mobile UI displays the status list, all "view" actions happen locally only; no API that confirms read status to WhatsApp servers may be called.
+· Status media is downloaded through the same decryption pipeline as regular media.
+
+Layer 4 — Notification Listening Supplement (Android only)
+
+· The Android Kotlin plugin listens to WhatsApp notifications via NotificationListenerService.
+· Deletion detection logic: When a notification is removed and a new notification with the same notification ID appears whose text matches WhatsApp's "message deleted" pattern (covering multilingual keywords), it is classified as a deletion event; the plugin queries the archive database for the message ID matching that notification time window and marks it as "deleted but recovered."
+· This layer is a supplementary signal, providing extra recovery opportunities when the protocol layer misses a revoke event due to being offline. It is not the primary data source.
+
+Layer 5 — Mobile UI (Flutter)
+
+· Feature panels: recovered message list, captured View-Once media, status browsing/download queue, daemon connection status.
+· All media files are stored inside the app sandbox and are not automatically written to the system photo library (avoiding photo-library sync triggering extra risk).
+· The settings page must explicitly display: current transport mode (local/tunnel), daemon running status, Rate-Limit configuration, and account risk notice.
+
+---
+
+3. Data Flows (critical paths)
+
+Path A: Deleted message recovery
+
+```
+WhatsApp server → daemon receives original message → writes to archive DB (message ID + content + media reference)
+→ sender deletes → daemon receives revoked event → marks that ID as "deleted" in archive DB
+→ mobile client queries archive DB → displays "deleted but recovered" messages
+```
+
+Path B: View-Once capture
+
+```
+View-Once message arrives → daemon unpacks ViewOnceMessage envelope
+→ extracts mediaKey / directPath → downloadMedia() pulls encrypted bytes
+→ local decryption → written to sandbox storage
+→ (only after download completes) normal read flow continues
+```
+
+Path C: Android notification supplement
+
+```
+WhatsApp notification removed + new notification with same ID containing "deleted" text
+→ Kotlin plugin extracts time window and chat info
+→ queries archive DB to match message ID → marks as "notification-layer recovery"
+```
+
+---
+
+4. Constraints and Checkpoints That Must Be Embedded in the Codebase
+
+The Codex agent must automatically embed the following checks whenever it generates any module:
+
+1. Mandatory rate limiting: All outbound requests (media retry, history sync, any non-passive action) pass through a unified rate limiter, defaulting to 2 requests/second and 30 requests/minute. It is configurable but cannot be fully disabled.
+2. Session file protection: No log, error report, or debug output may contain creds.json, mediaKey, or session file contents. Session storage uses encryption at rest.
+3. iOS notification listening disabled: No iOS code path may reference NotificationListenerService or any API attempting to read system notifications. If the iOS platform is detected, the notification-listening module is automatically disabled and the client falls back to the daemon data source.
+4. "Read receipt" prohibition rule: The Status viewing and View-Once download paths must not call mark_read, send_read_receipt, or any method that confirms read status to the server. The View-Once download must complete before any read receipt is sent; whether a read receipt is sent after download completes is an explicit user setting, defaulting to not sent.
+5. Archive database integrity: The message archive must be written immediately upon receiving the original message, with no delay. On daemon startup, verify that archive writes succeed; on write failure, log the error and raise an alert.
+6. Explicit acceptance of ban risk: On first launch, show a risk notice; the pairing flow may only proceed after the user confirms. The notice must mention: unofficial client, active detection by Meta, account may be restricted or banned, and recommend using a spare number.
+
+---
+
+5. Explicit Non-Goals (Scope Boundaries)
+
+· Do not implement an automated loop that repeatedly asks the sender to re-upload media; requestMediaRetry exists only as a single user-triggered manual action.
+· Do not implement any bulk sending, automated replies, or content-triggered outbound messages.
+· Do not attempt to bypass WhatsApp's end-to-end encryption; all media decryption uses the mediaKey obtained normally through the protocol layer, with no key cracking or man-in-the-middle attacks.
+· Do not upload recovered data to any cloud or third-party service; all storage is limited to the local device / daemon host.
+· Do not promise notification-listening recovery on iOS; the documentation must clearly state this limitation.
+
+---
+
+Execution instruction for the Codex agent: Use this prompt as the architectural specification. First output a module list with interface definitions (do not write full implementations), annotating each module's corresponding Layer, platform applicability, and how it satisfies the mandatory checkpoints above. In the interface definitions, explicitly declare the communication protocol between the mobile client and the daemon (message format, authentication method, timeout and retry policy). If a capability cannot be reliably implemented on the target platform under current technical constraints (especially iOS), mark it UNSUPPORTED_ON_IOS in the interface definition and explain the alternative data source, rather than faking an implementation.
