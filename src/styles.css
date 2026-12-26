@@ -1,4 +1,6 @@
 @import "tailwindcss";
+@source "./components/**/*.tsx";
+@source "./lib/**/*.tsx";
 
 @theme {
   --color-paper: #f3efe6;
